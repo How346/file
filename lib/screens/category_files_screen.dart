@@ -309,12 +309,12 @@ class _FullScreenImageViewerState extends State<FullScreenImageViewer> {
           IconButton(
             icon: const Icon(Icons.star_outline_rounded),
             onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
               await FileService.toggleStarred(currentFile.path);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Updated Starred')),
-                );
-              }
+              if (!mounted) return;
+              messenger.showSnackBar(
+                const SnackBar(content: Text('Updated Starred')),
+              );
             },
           ),
           IconButton(

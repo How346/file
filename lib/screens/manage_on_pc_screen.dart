@@ -42,7 +42,9 @@ class _ManageOnPcScreenState extends State<ManageOnPcScreen> {
             'Upload_${DateTime.now().millisecondsSinceEpoch}.bin';
         final outFile = File('$targetDirPath/$fileName');
         final sink = outFile.openWrite();
-        await request.pipe(sink);
+        await sink.addStream(request);
+        await sink.flush();
+        await sink.close();
         request.response.statusCode = 200;
         request.response.write('OK');
         await request.response.close();
