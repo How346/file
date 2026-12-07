@@ -34,7 +34,7 @@ class _ManageOnPcScreenState extends State<ManageOnPcScreen> {
     server.listen((HttpRequest request) async {
       final reqPath = Uri.decodeComponent(request.uri.path);
 
-      // Handle File Upload from PC to Phone (/upload?dir=...)
+      // File Upload Endpoint
       if (request.method == 'POST' && reqPath == '/upload') {
         final targetDirPath = request.uri.queryParameters['dir'] ??
             '${FileService.internalRoot}/Download';
@@ -45,6 +45,20 @@ class _ManageOnPcScreenState extends State<ManageOnPcScreen> {
         await sink.addStream(request);
         await sink.flush();
         await sink.close();
+        request.response.statusCode = 200;
+        request.response.write('OK');
+        await request.response.close();
+        return;
+      }
+
+      // Create Folder Endpoint
+      if (request.method == 'POST' && reqPath == '/mkdir') {
+        final targetDirPath =
+            request.uri.queryParameters['dir'] ?? FileService.internalRoot;
+        final folderName = request.uri.queryParameters['name'] ?? '';
+        if (folderName.isNotEmpty) {
+          await Directory('$targetDirPath/$folderName').create(recursive: true);
+        }
         request.response.statusCode = 200;
         request.response.write('OK');
         await request.response.close();
@@ -69,24 +83,30 @@ class _ManageOnPcScreenState extends State<ManageOnPcScreen> {
       final html = StringBuffer()
         ..writeln('<!DOCTYPE html><html><head><meta charset="utf-8">')
         ..writeln('<meta name="viewport" content="width=device-width,initial-scale=1">')
-        ..writeln('<title>My File Manager - PC Bridge</title>')
+        ..writeln('<title>My File Manager Pro • PC Bridge</title>')
         ..writeln('<style>')
-        ..writeln('body{font-family:system-ui,sans-serif;background:#f6f7f9;color:#1f2329;margin:0;padding:20px;}')
-        ..writeln('.card{max-width:860px;margin:auto;background:#fff;border-radius:16px;padding:20px;box-shadow:0 4px 20px rgba(0,0,0,.06);}')
-        ..writeln('h2{margin-top:0;color:#4f6ef7;}')
-        ..writeln('.up{background:#f3f5fa;padding:12px;border-radius:12px;margin-bottom:16px;display:flex;gap:10px;align-items:center;}')
-        ..writeln('a{display:flex;justify-content:space-between;padding:11px 12px;text-decoration:none;color:#1f2329;border-bottom:1px solid #f0f1f4;border-radius:8px;}')
-        ..writeln('a:hover{background:#f3f5fa;}')
-        ..writeln('button{background:#4f6ef7;color:#fff;border:none;padding:8px 16px;border-radius:8px;cursor:pointer;font-weight:600;}')
+        ..writeln('body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px;}')
+        ..writeln('.card{max-width:920px;margin:auto;background:#1e293b;border-radius:20px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.35);}')
+        ..writeln('h2{margin:0 0 6px;color:#818cf8;display:flex;justify-content:space-between;align-items:center;}')
+        ..writeln('.bar{display:flex;flex-wrap:wrap;gap:10px;background:#0f172a;padding:14px;border-radius:14px;margin:16px 0;align-items:center;}')
+        ..writeln('input[type=file]{color:#cbd5e1;}')
+        ..writeln('button{background:#4f6ef7;color:#fff;border:none;padding:9px 16px;border-radius:10px;cursor:pointer;font-weight:600;}')
+        ..writeln('button:hover{background:#3b5bdb;}')
+        ..writeln('a{display:flex;justify-content:space-between;padding:12px 14px;text-decoration:none;color:#f1f5f9;border-bottom:1px solid #334155;border-radius:10px;transition:.15s;}')
+        ..writeln('a:hover{background:#334155;}')
+        ..writeln('.meta{color:#94a3b8;font-size:12.5px;}')
         ..writeln('</style></head><body><div class="card">')
-        ..writeln('<h2>My File Manager • PC Bridge</h2>')
-        ..writeln('<p style="color:#6b7280;font-size:13px;">Path: $reqPath</p>')
-        ..writeln('<div class="up"><input type="file" id="f"><button onclick="up()">Upload to This Folder</button><span id="st"></span></div>')
-        ..writeln('<script>async function up(){const f=document.getElementById("f").files[0];if(!f)return;document.getElementById("st").innerText="Uploading...";await fetch("/upload?dir=${Uri.encodeComponent(targetPath)}&name="+encodeURIComponent(f.name),{method:"POST",body:f});location.reload();}</script>');
+        ..writeln('<h2><span>My File Manager Pro • PC Bridge</span><button onclick="mk()">+ New Folder</button></h2>')
+        ..writeln('<div class="meta">Current Path: $reqPath</div>')
+        ..writeln('<div class="bar"><input type="file" id="f" multiple><button onclick="up()">Upload Selected Files</button><span id="st" class="meta"></span></div>')
+        ..writeln('<script>')
+        ..writeln('async function up(){const files=document.getElementById("f").files;if(!files.length)return;for(let i=0;i<files.length;i++){document.getElementById("st").innerText="Uploading "+(i+1)+"/"+files.length+": "+files[i].name;await fetch("/upload?dir=${Uri.encodeComponent(targetPath)}&name="+encodeURIComponent(files[i].name),{method:"POST",body:files[i]});}location.reload();}')
+        ..writeln('async function mk(){const n=prompt("New folder name:");if(!n)return;await fetch("/mkdir?dir=${Uri.encodeComponent(targetPath)}&name="+encodeURIComponent(n),{method:"POST"});location.reload();}')
+        ..writeln('</script>');
 
       if (reqPath != '/') {
         final parentPath = reqPath.substring(0, reqPath.lastIndexOf('/'));
-        html.writeln('<a href="${parentPath.isEmpty ? '/' : parentPath}">⬆️ Parent Folder</a>');
+        html.writeln('<a href="${parentPath.isEmpty ? '/' : parentPath}"><span>⬆️ Parent Folder</span><span class="meta">Back</span></a>');
       }
 
       if (await dir.exists()) {
@@ -106,7 +126,7 @@ class _ManageOnPcScreenState extends State<ManageOnPcScreen> {
               ? 'Folder'
               : FileService.formatBytes((entity as File).lengthSync());
           html.writeln(
-              '<a href="${Uri.encodeFull(link)}"><span>${isDir ? "📁" : "📄"} ${const HtmlEscape().convert(name)}</span><span style="color:#8c939d;font-size:12px;">$meta</span></a>');
+              '<a href="${Uri.encodeFull(link)}"><span>${isDir ? "📁" : "📄"} ${const HtmlEscape().convert(name)}</span><span class="meta">$meta</span></a>');
         }
       }
       html.writeln('</div></body></html>');
@@ -133,7 +153,7 @@ class _ManageOnPcScreenState extends State<ManageOnPcScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Manage on PC',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
       ),
       body: Padding(
         padding: const EdgeInsets.all(16),
@@ -142,16 +162,16 @@ class _ManageOnPcScreenState extends State<ManageOnPcScreen> {
             ActionCard(
               icon: Icons.desktop_mac_rounded,
               iconBg: const Color(0xFF0288D1),
-              title: 'FTP / Wi-Fi Server',
-              subtitle: _running ? 'Active: $_serverUrl' : 'View files on PC',
+              title: 'Wi-Fi File Server',
+              subtitle: _running ? 'Active: $_serverUrl' : 'View & download files on PC',
               onTap: _toggleServer,
             ),
             const SizedBox(height: 12),
             ActionCard(
               icon: Icons.lan_rounded,
               iconBg: const Color(0xFF039BE5),
-              title: 'Local Network',
-              subtitle: 'Connect your PC with your mobile (Download + Upload)',
+              title: 'Local Network Bridge',
+              subtitle: 'Multi-file Upload, Create Folder & Download',
               onTap: _toggleServer,
             ),
             if (_running && _serverUrl != null) ...[

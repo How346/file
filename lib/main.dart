@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'screens/home_screen.dart';
+import 'screens/main_shell.dart';
 import 'services/file_service.dart';
 
 Future<void> main() async {
@@ -29,7 +29,7 @@ class MyFileManagerApp extends StatelessWidget {
           theme: ThemeData(
             useMaterial3: true,
             brightness: Brightness.light,
-            scaffoldBackgroundColor: const Color(0xFFF6F7F9),
+            scaffoldBackgroundColor: const Color(0xFFF5F7FB),
             cardColor: Colors.white,
             colorScheme: ColorScheme.fromSeed(
               seedColor: const Color(0xFF4F6EF7),
@@ -45,14 +45,14 @@ class MyFileManagerApp extends StatelessWidget {
           darkTheme: ThemeData(
             useMaterial3: true,
             brightness: Brightness.dark,
-            scaffoldBackgroundColor: const Color(0xFF101318),
-            cardColor: const Color(0xFF1A1E26),
+            scaffoldBackgroundColor: const Color(0xFF0E1117),
+            cardColor: const Color(0xFF171B24),
             colorScheme: ColorScheme.fromSeed(
               seedColor: const Color(0xFF4F6EF7),
               brightness: Brightness.dark,
             ),
             appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFF161A22),
+              backgroundColor: Color(0xFF131720),
               foregroundColor: Colors.white,
               elevation: 0,
               surfaceTintColor: Colors.transparent,
@@ -81,13 +81,13 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: const Duration(milliseconds: 1300),
     )..forward();
 
-    Timer(const Duration(milliseconds: 1600), () {
+    Timer(const Duration(milliseconds: 1500), () {
       if (mounted) {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const HomeScreen()),
+          MaterialPageRoute(builder: (_) => const MainShell()),
         );
       }
     });
@@ -103,7 +103,7 @@ class _SplashScreenState extends State<SplashScreen>
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF101318) : Colors.white,
+      backgroundColor: isDark ? const Color(0xFF0E1117) : Colors.white,
       body: SafeArea(
         child: Column(
           children: [
@@ -161,7 +161,7 @@ class _SplashScreenState extends State<SplashScreen>
               'My File Manager',
               style: TextStyle(
                 fontSize: 23,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w800,
                 color: isDark ? Colors.white : const Color(0xFF2D3139),
               ),
             ),

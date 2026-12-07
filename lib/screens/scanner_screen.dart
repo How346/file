@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../widgets/common_widgets.dart';
 
@@ -17,11 +18,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
   final ImagePicker _picker = ImagePicker();
   final List<File> _capturedPages = [];
   bool _busy = false;
+  bool _useA4 = true;
 
   Future<void> _captureFromCamera() async {
     final shot = await _picker.pickImage(
       source: ImageSource.camera,
-      imageQuality: 90,
+      imageQuality: 92,
     );
     if (shot != null) {
       setState(() => _capturedPages.add(File(shot.path)));
@@ -29,7 +31,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   }
 
   Future<void> _pickGalleryImages() async {
-    final images = await _picker.pickMultiImage(imageQuality: 90);
+    final images = await _picker.pickMultiImage(imageQuality: 92);
     if (images.isNotEmpty) {
       setState(() {
         _capturedPages.addAll(images.map((x) => File(x.path)));
@@ -39,6 +41,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
 
   Future<void> _generatePdf() async {
     if (_capturedPages.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
 
     final nameCtrl = TextEditingController(
       text: 'Scan_${DateTime.now().millisecondsSinceEpoch}',
@@ -74,6 +77,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final pdfImg = pw.MemoryImage(bytes);
       pdf.addPage(
         pw.Page(
+          pageFormat: _useA4 ? PdfPageFormat.a4 : PdfPageFormat.undefined,
+          margin: const pw.EdgeInsets.all(16),
           build: (_) => pw.Center(
             child: pw.Image(pdfImg, fit: pw.BoxFit.contain),
           ),
@@ -88,25 +93,24 @@ class _ScannerScreenState extends State<ScannerScreen> {
     final outPath = '${targetDir.path}/$fileName.pdf';
     await File(outPath).writeAsBytes(await pdf.save());
 
+    if (!mounted) return;
     setState(() {
       _busy = false;
       _capturedPages.clear();
     });
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('PDF Saved to Downloads: $fileName.pdf')),
-      );
-      OpenFilex.open(outPath);
-    }
+    messenger.showSnackBar(
+      SnackBar(content: Text('PDF Saved to Downloads: $fileName.pdf')),
+    );
+    OpenFilex.open(outPath);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scanner',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+        title: const Text('Scanner Studio',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
         actions: [
           if (_capturedPages.isNotEmpty)
             TextButton.icon(
@@ -135,12 +139,19 @@ class _ScannerScreenState extends State<ScannerScreen> {
               subtitle: 'Instant PDF from Gallery',
               onTap: _pickGalleryImages,
             ),
+            const SizedBox(height: 10),
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+              title: const Text('Fit Pages to Standard A4',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+              value: _useA4,
+              onChanged: (v) => setState(() => _useA4 = v),
+            ),
             if (_busy) ...[
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
               const LinearProgressIndicator(),
             ],
             if (_capturedPages.isNotEmpty) ...[
-              const SizedBox(height: 18),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -166,8 +177,25 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     fit: StackFit.expand,
                     children: [
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                         child: Image.file(_capturedPages[idx], fit: BoxFit.cover),
+                      ),
+                      Positioned(
+                        bottom: 4,
+                        left: 4,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'P${idx + 1}',
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 11),
+                          ),
+                        ),
                       ),
                       Positioned(
                         top: 4,
@@ -198,7 +226,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Document Scanner processes 100% locally on your device. Documents are only saved or shared when User choose to do so.',
+                      'Document Scanner processes 100% locally on your device. Documents are only saved or shared when you choose to do so.',
                       style: TextStyle(fontSize: 12, color: Color(0xFF7B818F)),
                     ),
                   ),

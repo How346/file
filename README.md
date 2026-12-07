@@ -1,18 +1,12 @@
-# My File Manager Pro v4 (Flutter Android App)
+# My File Manager Pro v5 (Flagship Flutter Android App)
 
-## Included Fixes & Features
-- **Zero Analyzer Errors**: Fixed `IOSink` stream upload (`sink.addStream`), fixed async `BuildContext` usage, and included valid `test/widget_test.dart`.
-- **Exact Mobile UI + Full Dark/Light/System Theme** (saved automatically)
-- **Real Internal Storage Usage** (`df -k`) with visual progress bar
-- **Multi-Select File Operations**: Batch Copy, Move, Share, Compress to ZIP, Extract ZIP, Move to Trash, Move to Safe Folder
-- **Zero-Corruption Safe Chunked Copy/Move**: Live progress bar + MB/s speed + disk flush for USB OTG Pen Drives
-- **Built-in Full-Screen Image Viewer**: Pinch-to-zoom & swipe between images
-- **Manage on PC (Wi-Fi Bridge)**: Browse, Download, AND Upload files directly from any PC browser
-- **Multi-Page Document Scanner & Image-to-PDF**
-- **Real PIN-Protected Safe Folder Vault & Restoreable Trash**
-
-## How to Build APK via GitHub Actions
-1. Create a **fresh** GitHub repository (or delete old files first) so no old `v2` files remain.
-2. Extract `My_File_Manager_Full_Project_v4.zip` and upload ALL files including the hidden `.github/workflows/build_apk.yml` folder.
-3. Open the **Actions** tab on GitHub and wait ~3 minutes for **Build My File Manager Pro APK** to finish.
-4. Download **My-File-Manager-Pro-v4-APK** from Artifacts and install it on your Android phone.
+## What's New in v5
+- **4-Tab Flagship Navigation**: Home, Browse, Clean, and Tools for smooth one-handed mobile UX.
+- **Hero Storage Card & Recent Files Carousel**: Live storage bar + instant horizontal strip of recent photos & files.
+- **Duplicate File Finder & Empty Folder Cleaner**: Detect duplicate files by size/signature and clean empty folders in 1 tap.
+- **Built-in Text & Code Studio**: View, edit, resize font, and save `.txt`, `.json`, `.md`, `.html`, `.py`, `.dart`, `.log` files directly in-app.
+- **Custom Numeric Keypad Safe Folder Vault**: Sleek PIN dot indicators with haptic feedback and real private vault storage.
+- **Upgraded Wi-Fi PC Bridge**: Modern dark web dashboard supporting multi-file upload, folder creation, and downloads from any PC browser.
+- **Multi-Page Document Scanner & A4 PDF Studio**: Scan with camera or gallery, preview numbered pages, toggle A4 sizing, and export PDF.
+- **Zero-Corruption Safe OTG Transfer**: Chunked copy/move with live MB/s speed, copied/total bytes, and disk flush.
+- **Bulletproof GitHub Actions Build**: Uses latest stable Flutter, Java 17, `minSdk = 23`, and disables crashing `lintVitalRelease`.

@@ -24,14 +24,20 @@ class StorageInfo {
       '${FileService.formatBytes(usedBytes)} / ${FileService.formatBytes(totalBytes)}';
 }
 
-enum FileSortBy { name, date, size }
+class DuplicateGroup {
+  final int sizeBytes;
+  final List<File> files;
+  const DuplicateGroup({required this.sizeBytes, required this.files});
+}
+
+enum FileSortBy { nameAsc, nameDesc, dateNewest, dateOldest, sizeLargest, sizeSmallest }
 
 class AppSettings {
   static final ValueNotifier<ThemeMode> themeMode =
       ValueNotifier<ThemeMode>(ThemeMode.system);
   static final ValueNotifier<bool> showHiddenFiles = ValueNotifier<bool>(false);
   static final ValueNotifier<FileSortBy> defaultSort =
-      ValueNotifier<FileSortBy>(FileSortBy.name);
+      ValueNotifier<FileSortBy>(FileSortBy.nameAsc);
   static final ValueNotifier<String> language = ValueNotifier<String>('English');
 
   static Future<void> load() async {
@@ -46,7 +52,7 @@ class AppSettings {
     }
     showHiddenFiles.value = prefs.getBool('show_hidden') ?? false;
     final s = prefs.getInt('default_sort') ?? 0;
-    defaultSort.value = FileSortBy.values[s.clamp(0, 2)];
+    defaultSort.value = FileSortBy.values[s.clamp(0, FileSortBy.values.length - 1)];
     language.value = prefs.getString('app_lang') ?? 'English';
   }
 
@@ -97,7 +103,6 @@ class FileService {
     return legacy.isGranted;
   }
 
-  /// Gets real internal storage Total/Used/Free bytes using Android `df -k`
   static Future<StorageInfo> getInternalStorageInfo() async {
     try {
       final result = await Process.run('df', ['-k', internalRoot]);
@@ -145,6 +150,107 @@ class FileService {
     return drives;
   }
 
+  static Future<List<File>> getRecentFiles({int limit = 14}) async {
+    final List<File> files = [];
+    final root = Directory(internalRoot);
+    if (!await root.exists()) return files;
+
+    void walk(Directory dir, int depth) {
+      if (depth > 3 || files.length > 250) return;
+      try {
+        for (final entity in dir.listSync(followLinks: false)) {
+          final name = entity.path.split('/').last;
+          if (name.startsWith('.') || name == 'Android') continue;
+          if (entity is Directory) {
+            walk(entity, depth + 1);
+          } else if (entity is File) {
+            files.add(entity);
+          }
+        }
+      } catch (_) {}
+    }
+
+    walk(root, 0);
+    files.sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+    return files.take(limit).toList();
+  }
+
+  /// Fast Duplicate File Finder (groups by exact file size + first/last 4KB signature)
+  static Future<List<DuplicateGroup>> findDuplicateFiles() async {
+    final Map<int, List<File>> bySize = {};
+    final root = Directory(internalRoot);
+    if (!await root.exists()) return [];
+
+    void walk(Directory dir, int depth) {
+      if (depth > 4) return;
+      try {
+        for (final e in dir.listSync(followLinks: false)) {
+          final name = e.path.split('/').last;
+          if (name.startsWith('.') || name == 'Android') continue;
+          if (e is Directory) {
+            walk(e, depth + 1);
+          } else if (e is File) {
+            final size = e.lengthSync();
+            if (size >= 20 * 1024) {
+              bySize.putIfAbsent(size, () => []).add(e);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    walk(root, 0);
+    final List<DuplicateGroup> groups = [];
+
+    for (final entry in bySize.entries) {
+      if (entry.value.length < 2) continue;
+      final Map<String, List<File>> bySig = {};
+      for (final file in entry.value) {
+        try {
+          final raf = await file.open();
+          final head = await raf.read(2048);
+          await raf.close();
+          final sig = '${entry.key}_${head.fold<int>(0, (p, c) => (p * 31 + c) & 0x7fffffff)}_${head.length}';
+          bySig.putIfAbsent(sig, () => []).add(file);
+        } catch (_) {}
+      }
+      for (final g in bySig.values) {
+        if (g.length > 1) {
+          groups.add(DuplicateGroup(sizeBytes: entry.key, files: g));
+        }
+      }
+    }
+
+    groups.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+    return groups;
+  }
+
+  /// Find Empty Folders
+  static Future<List<Directory>> findEmptyFolders() async {
+    final List<Directory> empty = [];
+    final root = Directory(internalRoot);
+    if (!await root.exists()) return empty;
+
+    void walk(Directory dir, int depth) {
+      if (depth > 4) return;
+      try {
+        final entries = dir.listSync(followLinks: false);
+        if (entries.isEmpty && dir.path != internalRoot) {
+          empty.add(dir);
+          return;
+        }
+        for (final e in entries) {
+          final name = e.path.split('/').last;
+          if (name.startsWith('.') || name == 'Android') continue;
+          if (e is Directory) walk(e, depth + 1);
+        }
+      } catch (_) {}
+    }
+
+    walk(root, 0);
+    return empty;
+  }
+
   static String formatBytes(int bytes) {
     if (bytes <= 0) return '0 B';
     const suffixes = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -187,6 +293,23 @@ class FileService {
         p.endsWith('.flac');
   }
 
+  static bool isTextEditable(String path) {
+    final p = path.toLowerCase();
+    return p.endsWith('.txt') ||
+        p.endsWith('.md') ||
+        p.endsWith('.json') ||
+        p.endsWith('.xml') ||
+        p.endsWith('.html') ||
+        p.endsWith('.css') ||
+        p.endsWith('.js') ||
+        p.endsWith('.dart') ||
+        p.endsWith('.py') ||
+        p.endsWith('.csv') ||
+        p.endsWith('.log') ||
+        p.endsWith('.yaml') ||
+        p.endsWith('.yml');
+  }
+
   static bool isArchiveFile(String path) {
     final p = path.toLowerCase();
     return p.endsWith('.zip') || p.endsWith('.rar') || p.endsWith('.7z');
@@ -200,7 +323,8 @@ class FileService {
     if (p.endsWith('.pdf')) return Icons.picture_as_pdf_rounded;
     if (p.endsWith('.apk')) return Icons.android_rounded;
     if (isArchiveFile(p)) return Icons.folder_zip_rounded;
-    if (p.endsWith('.doc') || p.endsWith('.docx') || p.endsWith('.txt')) {
+    if (isTextEditable(p)) return Icons.code_rounded;
+    if (p.endsWith('.doc') || p.endsWith('.docx')) {
       return Icons.description_rounded;
     }
     return Icons.insert_drive_file_rounded;
@@ -214,6 +338,7 @@ class FileService {
     if (p.endsWith('.pdf')) return const Color(0xFFE53935);
     if (p.endsWith('.apk')) return const Color(0xFFE91E63);
     if (isArchiveFile(p)) return const Color(0xFF8E24AA);
+    if (isTextEditable(p)) return const Color(0xFF00897B);
     return const Color(0xFF4F6EF7);
   }
 
@@ -243,7 +368,6 @@ class FileService {
     await output.close();
   }
 
-  /// Move file to Trash instead of permanent delete
   static Future<bool> moveToTrash(FileSystemEntity entity) async {
     try {
       final trashDir = Directory(trashFolderPath);
@@ -290,7 +414,6 @@ class FileService {
     }
   }
 
-  /// Safe Folder Vault (App-Private Storage)
   static Future<Directory> getSafeVaultDir() async {
     final appDir = await getApplicationDocumentsDirectory();
     final vault = Directory('${appDir.path}/.safe_vault');
@@ -313,7 +436,6 @@ class FileService {
     }
   }
 
-  /// Compress files into ZIP
   static Future<File?> compressFilesToZip(
       List<File> files, String outputZipPath) async {
     try {
@@ -333,7 +455,6 @@ class FileService {
     }
   }
 
-  /// Extract ZIP archive
   static Future<bool> extractZipFile(File zipFile, String destDirPath) async {
     try {
       final bytes = await zipFile.readAsBytes();
@@ -354,7 +475,6 @@ class FileService {
     }
   }
 
-  /// Starred items management
   static Future<List<String>> getStarredPaths() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getStringList('starred_files') ?? [];

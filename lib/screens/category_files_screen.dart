@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/file_service.dart';
+import 'text_editor_screen.dart';
 
 class CategoryFilesScreen extends StatefulWidget {
   final String title;
@@ -67,6 +68,27 @@ class _CategoryFilesScreenState extends State<CategoryFilesScreen> {
     }
   }
 
+  void _openItem(File f, List<File> filtered, int idx, bool isImgCat) {
+    if (isImgCat) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FullScreenImageViewer(
+            images: filtered,
+            initialIndex: idx,
+          ),
+        ),
+      );
+    } else if (FileService.isTextEditable(f.path)) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => TextEditorScreen(file: f)),
+      );
+    } else {
+      OpenFilex.open(f.path);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _selectedTab == 'All'
@@ -80,7 +102,7 @@ class _CategoryFilesScreenState extends State<CategoryFilesScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title,
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
         actions: [
           IconButton(
             icon: Icon(_gridView
@@ -151,23 +173,9 @@ class _CategoryFilesScreenState extends State<CategoryFilesScreen> {
                             itemBuilder: (_, i) {
                               final f = filtered[i];
                               return InkWell(
-                                onTap: () {
-                                  if (isImgCat) {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => FullScreenImageViewer(
-                                          images: filtered,
-                                          initialIndex: i,
-                                        ),
-                                      ),
-                                    );
-                                  } else {
-                                    OpenFilex.open(f.path);
-                                  }
-                                },
+                                onTap: () => _openItem(f, filtered, i, isImgCat),
                                 child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(12),
                                   child: isImgCat
                                       ? Image.file(
                                           f,
@@ -216,7 +224,7 @@ class _CategoryFilesScreenState extends State<CategoryFilesScreen> {
                                   FileService.formatBytes(f.lengthSync());
                               return ListTile(
                                 leading: ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(10),
                                   child: SizedBox(
                                     width: 48,
                                     height: 48,
@@ -243,21 +251,7 @@ class _CategoryFilesScreenState extends State<CategoryFilesScreen> {
                                 subtitle: Text(size,
                                     style: const TextStyle(
                                         color: Color(0xFF8C939D))),
-                                onTap: () {
-                                  if (isImgCat) {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => FullScreenImageViewer(
-                                          images: filtered,
-                                          initialIndex: i,
-                                        ),
-                                      ),
-                                    );
-                                  } else {
-                                    OpenFilex.open(f.path);
-                                  }
-                                },
+                                onTap: () => _openItem(f, filtered, i, isImgCat),
                               );
                             },
                           ),
@@ -302,8 +296,8 @@ class _FullScreenImageViewerState extends State<FullScreenImageViewer> {
         backgroundColor: Colors.black87,
         foregroundColor: Colors.white,
         title: Text(
-          currentFile.path.split('/').last,
-          style: const TextStyle(fontSize: 15),
+          '${_currentIndex + 1}/${widget.images.length} • ${currentFile.path.split('/').last}',
+          style: const TextStyle(fontSize: 14),
         ),
         actions: [
           IconButton(

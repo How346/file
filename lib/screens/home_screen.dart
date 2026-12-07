@@ -1,15 +1,19 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
 import '../services/file_service.dart';
 import '../widgets/common_widgets.dart';
 import 'category_files_screen.dart';
 import 'folder_browser_screen.dart';
 import 'manage_on_pc_screen.dart';
 import 'scanner_screen.dart';
+import 'text_editor_screen.dart';
 import 'tools_screens.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final ValueChanged<int>? onSwitchTab;
+  const HomeScreen({super.key, this.onSwitchTab});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -18,6 +22,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   bool _hasPermission = false;
   List<Directory> _externalDrives = [];
+  List<File> _recentFiles = [];
   StorageInfo _storageInfo = const StorageInfo(
     totalBytes: 128 * 1024 * 1024 * 1024,
     usedBytes: 7645041786,
@@ -45,10 +50,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _refreshStorage() async {
     final info = await FileService.getInternalStorageInfo();
     final drives = await FileService.getExternalDrives();
+    final recent = await FileService.getRecentFiles(limit: 12);
     if (mounted) {
       setState(() {
         _storageInfo = info;
         _externalDrives = drives;
+        _recentFiles = recent;
       });
     }
   }
@@ -149,7 +156,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               Switch(
                                 value: toggleState,
-                                activeColor: Colors.white,
+                                thumbColor: WidgetStateProperty.all(Colors.white),
                                 activeTrackColor: const Color(0xFF4F6EF7),
                                 onChanged: (v) =>
                                     setModalState(() => toggleState = v),
@@ -197,6 +204,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openCategory(String title, List<String> extensions) {
+    HapticFeedback.lightImpact();
     if (!_hasPermission) {
       _showPermissionBottomSheet();
       return;
@@ -212,17 +220,42 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openRecentFile(File f) {
+    if (FileService.isImageFile(f.path)) {
+      final imgs = _recentFiles.where((e) => FileService.isImageFile(e.path)).toList();
+      final idx = imgs.indexWhere((e) => e.path == f.path);
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FullScreenImageViewer(
+            images: imgs,
+            initialIndex: idx < 0 ? 0 : idx,
+          ),
+        ),
+      );
+    } else if (FileService.isTextEditable(f.path)) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => TextEditorScreen(file: f)),
+      );
+    } else {
+      OpenFilex.open(f.path);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final onSurface = Theme.of(context).colorScheme.onSurface;
     final cardColor = Theme.of(context).cardColor;
+    final usedPct = (_storageInfo.usedRatio * 100).toStringAsFixed(0);
 
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 18,
         title: RichText(
           text: TextSpan(
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
             children: [
               const TextSpan(
                 text: 'File ',
@@ -245,16 +278,17 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       Icon(Icons.workspace_premium, color: Color(0xFFFBC02D)),
                       SizedBox(width: 8),
-                      Text('Pro Edition Unlocked'),
+                      Text('Pro Studio v5'),
                     ],
                   ),
                   content: const Text(
-                    'All premium tools are enabled 100% offline & ad-free:\n\n'
-                    '• Safe Chunked OTG Transfer\n'
-                    '• Built-in Wi-Fi PC Server (Upload + Download)\n'
+                    '100% Offline, Ad-Free Flagship File Manager:\n\n'
+                    '• Zero-Corruption OTG Chunked Transfer\n'
+                    '• Wi-Fi PC Bridge (Drag-Drop Upload & Download)\n'
+                    '• Duplicate File & Empty Folder Cleaner\n'
+                    '• Built-in Code & Text Editor\n'
                     '• Multi-page Document Scanner & PDF Creator\n'
-                    '• ZIP Compress & Extract\n'
-                    '• PIN-Protected Safe Vault & Trash Restore',
+                    '• Custom Keypad Safe Vault & Trash Restore',
                   ),
                   actions: [
                     TextButton(
@@ -303,14 +337,126 @@ class _HomeScreenState extends State<HomeScreen> {
         onRefresh: _refreshStorage,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 30),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
           children: [
-            // Top 6 Category Card
+            // Hero Storage Banner Card
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF4F6EF7), Color(0xFF6B5CE7)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF4F6EF7).withAlpha(65),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: InkWell(
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const FolderBrowserScreen(
+                      title: 'Internal Storage',
+                      initialPath: FileService.internalRoot,
+                    ),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.smartphone_rounded,
+                                color: Colors.white, size: 20),
+                            SizedBox(width: 8),
+                            Text(
+                              'Internal Storage',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withAlpha(42),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            '$usedPct% Used',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: _storageInfo.usedRatio,
+                        minHeight: 8,
+                        backgroundColor: Colors.white.withAlpha(55),
+                        valueColor:
+                            const AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          _storageInfo.formattedSummary,
+                          style: TextStyle(
+                            color: Colors.white.withAlpha(230),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        Text(
+                          '${FileService.formatBytes(_storageInfo.freeBytes)} Free',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Top 6 Category Card (Matches Reference Design)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 10),
               decoration: BoxDecoration(
                 color: cardColor,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: isDark
+                      ? Colors.white.withAlpha(14)
+                      : Colors.black.withAlpha(10),
+                ),
               ),
               child: Column(
                 children: [
@@ -340,7 +486,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 20),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
@@ -386,6 +532,84 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
+            // Recent Files Carousel
+            if (_recentFiles.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              SectionHeader(
+                title: 'Recent Files',
+                actionText: 'Browse All',
+                onAction: () => widget.onSwitchTab?.call(1),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 112,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _recentFiles.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (_, idx) {
+                    final f = _recentFiles[idx];
+                    final name = f.path.split('/').last;
+                    final isImg = FileService.isImageFile(f.path);
+                    return InkWell(
+                      onTap: () => _openRecentFile(f),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        width: 96,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: cardColor,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white.withAlpha(14)
+                                : Colors.black.withAlpha(10),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: isImg
+                                    ? Image.file(
+                                        f,
+                                        width: double.infinity,
+                                        fit: BoxFit.cover,
+                                        cacheWidth: 160,
+                                      )
+                                    : Container(
+                                        width: double.infinity,
+                                        color: FileService.getColorForFile(f.path)
+                                            .withAlpha(24),
+                                        child: Icon(
+                                          FileService.getIconForFile(f.path),
+                                          color:
+                                              FileService.getColorForFile(f.path),
+                                          size: 30,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+
             const SizedBox(height: 20),
             const SectionHeader(title: 'All Storage'),
             const SizedBox(height: 10),
@@ -395,14 +619,13 @@ class _HomeScreenState extends State<HomeScreen> {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
-              childAspectRatio: 1.85,
+              childAspectRatio: 1.9,
               children: [
                 _DashboardTile(
                   icon: Icons.smartphone_rounded,
                   iconBg: const Color(0xFF1976D2),
                   title: 'Internal',
                   subtitle: _storageInfo.formattedSummary,
-                  progress: _storageInfo.usedRatio,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -453,7 +676,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Icons.dns_rounded,
                   iconBg: const Color(0xFF2E9E5B),
                   title: 'Other Storage',
-                  subtitle: 'Sync with app',
+                  subtitle: 'OTG & Cloud',
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -480,20 +703,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Icons.cleaning_services_rounded,
                   iconBg: const Color(0xFF00897B),
                   title: 'Files Cleanup',
-                  subtitle: _storageInfo.formattedSummary.replaceAll('/', 'of'),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          FilesCleanupScreen(storageInfo: _storageInfo),
-                    ),
-                  ),
+                  subtitle: 'Duplicates & Large',
+                  onTap: () => widget.onSwitchTab?.call(2),
                 ),
                 _DashboardTile(
                   icon: Icons.desktop_windows_rounded,
                   iconBg: const Color(0xFF0288D1),
                   title: 'Manage on PC',
-                  subtitle: 'View files on PC',
+                  subtitle: 'Wi-Fi File Bridge',
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const ManageOnPcScreen()),
@@ -527,7 +744,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Icons.lock_rounded,
                   iconBg: const Color(0xFF6B84F8),
                   title: 'Safe Folder',
-                  subtitle: 'Protect your files',
+                  subtitle: 'PIN Protected Vault',
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const SafeFolderScreen()),
@@ -569,24 +786,28 @@ class _CategoryItem extends StatelessWidget {
               width: 54,
               height: 54,
               decoration: BoxDecoration(
-                color: color,
+                gradient: LinearGradient(
+                  colors: [color, color.withAlpha(210)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
-                    color: color.withOpacity(0.28),
-                    blurRadius: 8,
+                    color: color.withAlpha(72),
+                    blurRadius: 10,
                     offset: const Offset(0, 4),
                   ),
                 ],
               ),
               child: Icon(icon, color: Colors.white, size: 26),
             ),
-            const SizedBox(height: 9),
+            const SizedBox(height: 8),
             Text(
               label,
               style: TextStyle(
                 fontSize: 13.5,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w600,
                 color: textColor,
               ),
             ),
@@ -602,7 +823,6 @@ class _DashboardTile extends StatelessWidget {
   final Color iconBg;
   final String title;
   final String subtitle;
-  final double? progress;
   final VoidCallback onTap;
 
   const _DashboardTile({
@@ -610,76 +830,75 @@ class _DashboardTile extends StatelessWidget {
     required this.iconBg,
     required this.title,
     required this.subtitle,
-    this.progress,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardColor = Theme.of(context).cardColor;
     final titleColor = Theme.of(context).colorScheme.onSurface;
 
-    return Material(
-      color: cardColor,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
+    return Container(
+      decoration: BoxDecoration(
+        color: cardColor,
         borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  shape: BoxShape.circle,
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withAlpha(14)
+              : Colors.black.withAlpha(10),
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, color: Colors.white, size: 20),
                 ),
-                child: Icon(icon, color: Colors.white, size: 20),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: titleColor,
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: titleColor,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: Color(0xFF8C939D),
-                      ),
-                    ),
-                    if (progress != null) ...[
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 4,
-                          backgroundColor: iconBg.withOpacity(0.16),
-                          valueColor: AlwaysStoppedAnimation<Color>(iconBg),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF8C939D),
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

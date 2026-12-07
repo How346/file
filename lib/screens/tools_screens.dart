@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
@@ -7,9 +8,127 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/file_service.dart';
 import '../widgets/common_widgets.dart';
 import 'folder_browser_screen.dart';
+import 'manage_on_pc_screen.dart';
+import 'scanner_screen.dart';
 
 // ==========================================
-// SEARCH SCREEN (With Quick Filter Chips)
+// TOOLS HUB TAB
+// ==========================================
+class ToolsHubScreen extends StatelessWidget {
+  final StorageInfo storageInfo;
+  final List<Directory> externalDrives;
+
+  const ToolsHubScreen({
+    super.key,
+    required this.storageInfo,
+    required this.externalDrives,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('All Tools',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const SectionHeader(title: 'Productivity & Transfer'),
+          const SizedBox(height: 10),
+          ActionCard(
+            icon: Icons.document_scanner_outlined,
+            iconBg: const Color(0xFF039BE5),
+            title: 'Document Scanner & PDF',
+            subtitle: 'Multi-page camera scan & Gallery to PDF',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ScannerScreen()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ActionCard(
+            icon: Icons.desktop_windows_rounded,
+            iconBg: const Color(0xFF0288D1),
+            title: 'Manage on PC',
+            subtitle: 'Wi-Fi File Server with Upload & Download',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ManageOnPcScreen()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ActionCard(
+            icon: Icons.usb_rounded,
+            iconBg: const Color(0xFF2E9E5B),
+            title: 'Other Storage (OTG & Cloud)',
+            subtitle: externalDrives.isEmpty
+                ? 'USB OTG & Cloud drives'
+                : 'Connected: ${externalDrives.first.path.split('/').last}',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) =>
+                    OtherStorageScreen(externalDrives: externalDrives),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const SectionHeader(title: 'Privacy & Organization'),
+          const SizedBox(height: 10),
+          ActionCard(
+            icon: Icons.lock_rounded,
+            iconBg: const Color(0xFF6B84F8),
+            title: 'Safe Folder Vault',
+            subtitle: 'PIN-locked private storage',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SafeFolderScreen()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ActionCard(
+            icon: Icons.star_rounded,
+            iconBg: const Color(0xFFFBC02D),
+            title: 'Starred Items',
+            subtitle: 'Quick access to favourite files',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const StarredScreen()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ActionCard(
+            icon: Icons.delete_outline_rounded,
+            iconBg: const Color(0xFFE53935),
+            title: 'Trash / Recycle Bin',
+            subtitle: 'Restore recently deleted files',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TrashScreen()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ActionCard(
+            icon: Icons.settings_rounded,
+            iconBg: const Color(0xFF546E7A),
+            title: 'App Settings',
+            subtitle: 'Theme, Hidden Files, Safe Folder PIN',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SettingsScreen(storageInfo: storageInfo),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ==========================================
+// SEARCH SCREEN
 // ==========================================
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -31,7 +150,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final q = query.toLowerCase();
     final List<FileSystemEntity> matches = [];
     void walk(Directory dir, int depth) {
-      if (depth > 3 || matches.length > 100) return;
+      if (depth > 3 || matches.length > 120) return;
       try {
         for (final e in dir.listSync(followLinks: false)) {
           final name = e.path.split('/').last;
@@ -183,7 +302,7 @@ class OtherStorageScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Other Storage',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -205,7 +324,7 @@ class OtherStorageScreen extends StatelessWidget {
                   builder: (_) => AlertDialog(
                     title: const Text('USB OTG Safe Transfer'),
                     content: const Text(
-                      '1. Enable OTG in Android Settings if your phone requires it.\n'
+                      '1. Enable OTG in Android Settings if required.\n'
                       '2. Plug in your USB Pen Drive.\n'
                       '3. Copy/Move uses Chunked Flushing so large videos and APKs never corrupt.',
                     ),
@@ -268,27 +387,45 @@ class OtherStorageScreen extends StatelessWidget {
 }
 
 // ==========================================
-// FILES CLEANUP & STORAGE ANALYZER
+// PRO CLEANUP & ANALYZER (Large Files + Duplicates + Empty Folders)
 // ==========================================
 class FilesCleanupScreen extends StatefulWidget {
   final StorageInfo storageInfo;
-  const FilesCleanupScreen({super.key, required this.storageInfo});
+  final bool embedded;
+
+  const FilesCleanupScreen({
+    super.key,
+    required this.storageInfo,
+    this.embedded = false,
+  });
 
   @override
   State<FilesCleanupScreen> createState() => _FilesCleanupScreenState();
 }
 
-class _FilesCleanupScreenState extends State<FilesCleanupScreen> {
+class _FilesCleanupScreenState extends State<FilesCleanupScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabCtrl;
   List<File> _largeFiles = [];
+  List<DuplicateGroup> _duplicates = [];
+  List<Directory> _emptyDirs = [];
   bool _scanning = true;
 
   @override
   void initState() {
     super.initState();
-    _scanLargeFiles();
+    _tabCtrl = TabController(length: 3, vsync: this);
+    _runFullScan();
   }
 
-  Future<void> _scanLargeFiles() async {
+  @override
+  void dispose() {
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runFullScan() async {
+    setState(() => _scanning = true);
     final List<File> large = [];
     void scan(Directory dir, int depth) {
       if (depth > 3) return;
@@ -298,7 +435,7 @@ class _FilesCleanupScreenState extends State<FilesCleanupScreen> {
           if (name.startsWith('.') || name == 'Android') continue;
           if (e is Directory) {
             scan(e, depth + 1);
-          } else if (e is File && e.lengthSync() > 15 * 1024 * 1024) {
+          } else if (e is File && e.lengthSync() > 10 * 1024 * 1024) {
             large.add(e);
           }
         }
@@ -307,9 +444,15 @@ class _FilesCleanupScreenState extends State<FilesCleanupScreen> {
 
     scan(Directory(FileService.internalRoot), 0);
     large.sort((a, b) => b.lengthSync().compareTo(a.lengthSync()));
+
+    final dups = await FileService.findDuplicateFiles();
+    final empties = await FileService.findEmptyFolders();
+
     if (mounted) {
       setState(() {
         _largeFiles = large;
+        _duplicates = dups;
+        _emptyDirs = empties;
         _scanning = false;
       });
     }
@@ -319,12 +462,32 @@ class _FilesCleanupScreenState extends State<FilesCleanupScreen> {
   Widget build(BuildContext context) {
     final percent = (widget.storageInfo.usedRatio * 100).toStringAsFixed(1);
     return Scaffold(
-      appBar: AppBar(title: const Text('Files Cleanup & Analyzer')),
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.embedded,
+        title: const Text('Storage Cleaner',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: _runFullScan,
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabCtrl,
+          indicatorColor: const Color(0xFF4F6EF7),
+          labelColor: const Color(0xFF4F6EF7),
+          tabs: [
+            Tab(text: 'Large (${_largeFiles.length})'),
+            Tab(text: 'Duplicates (${_duplicates.length})'),
+            Tab(text: 'Empty (${_emptyDirs.length})'),
+          ],
+        ),
+      ),
       body: Column(
         children: [
           Container(
-            margin: const EdgeInsets.all(16),
-            padding: const EdgeInsets.all(18),
+            margin: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: Theme.of(context).cardColor,
               borderRadius: BorderRadius.circular(18),
@@ -343,13 +506,13 @@ class _FilesCleanupScreenState extends State<FilesCleanupScreen> {
                             fontWeight: FontWeight.bold)),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: LinearProgressIndicator(
                     value: widget.storageInfo.usedRatio,
-                    minHeight: 10,
-                    backgroundColor: const Color(0xFF00897B).withOpacity(0.15),
+                    minHeight: 9,
+                    backgroundColor: const Color(0xFF00897B).withAlpha(38),
                     valueColor: const AlwaysStoppedAnimation<Color>(
                         Color(0xFF00897B)),
                   ),
@@ -357,49 +520,134 @@ class _FilesCleanupScreenState extends State<FilesCleanupScreen> {
                 const SizedBox(height: 8),
                 Text(
                   '${widget.storageInfo.formattedSummary} • Free: ${FileService.formatBytes(widget.storageInfo.freeBytes)}',
-                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF8C939D)),
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF8C939D)),
                 ),
               ],
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: SectionHeader(title: 'Large Files (> 15 MB)'),
-            ),
-          ),
-          const SizedBox(height: 8),
           Expanded(
             child: _scanning
                 ? const Center(child: CircularProgressIndicator())
-                : _largeFiles.isEmpty
-                    ? const Center(
-                        child: Text('Awesome! No large junk files found.'))
-                    : ListView.separated(
-                        itemCount: _largeFiles.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (_, i) {
-                          final f = _largeFiles[i];
-                          return ListTile(
-                            leading: Icon(FileService.getIconForFile(f.path),
-                                color: FileService.getColorForFile(f.path)),
-                            title: Text(f.path.split('/').last,
-                                maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle:
-                                Text(FileService.formatBytes(f.lengthSync())),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline,
-                                  color: Colors.redAccent),
-                              onPressed: () async {
-                                await FileService.moveToTrash(f);
-                                _scanLargeFiles();
+                : TabBarView(
+                    controller: _tabCtrl,
+                    children: [
+                      // 1. Large Files
+                      _largeFiles.isEmpty
+                          ? const Center(child: Text('No large files (>10MB) found!'))
+                          : ListView.separated(
+                              itemCount: _largeFiles.length,
+                              separatorBuilder: (_, __) => const Divider(height: 1),
+                              itemBuilder: (_, i) {
+                                final f = _largeFiles[i];
+                                return ListTile(
+                                  leading: Icon(FileService.getIconForFile(f.path),
+                                      color: FileService.getColorForFile(f.path)),
+                                  title: Text(f.path.split('/').last,
+                                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  subtitle: Text(
+                                      FileService.formatBytes(f.lengthSync())),
+                                  trailing: IconButton(
+                                    icon: const Icon(Icons.delete_outline,
+                                        color: Colors.redAccent),
+                                    onPressed: () async {
+                                      await FileService.moveToTrash(f);
+                                      _runFullScan();
+                                    },
+                                  ),
+                                  onTap: () => OpenFilex.open(f.path),
+                                );
                               },
                             ),
-                            onTap: () => OpenFilex.open(f.path),
-                          );
-                        },
-                      ),
+
+                      // 2. Duplicate Files
+                      _duplicates.isEmpty
+                          ? const Center(child: Text('No duplicate files detected!'))
+                          : ListView.builder(
+                              padding: const EdgeInsets.all(12),
+                              itemCount: _duplicates.length,
+                              itemBuilder: (_, idx) {
+                                final g = _duplicates[idx];
+                                return Card(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  child: ExpansionTile(
+                                    title: Text(
+                                      '${g.files.first.path.split('/').last} (${g.files.length} copies)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 14),
+                                    ),
+                                    subtitle: Text(
+                                        'Each: ${FileService.formatBytes(g.sizeBytes)}'),
+                                    children: g.files.map((f) {
+                                      return ListTile(
+                                        dense: true,
+                                        title: Text(f.path,
+                                            style: const TextStyle(fontSize: 12)),
+                                        trailing: IconButton(
+                                          icon: const Icon(Icons.delete_outline,
+                                              color: Colors.redAccent, size: 20),
+                                          onPressed: () async {
+                                            await FileService.moveToTrash(f);
+                                            _runFullScan();
+                                          },
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                );
+                              },
+                            ),
+
+                      // 3. Empty Folders
+                      _emptyDirs.isEmpty
+                          ? const Center(child: Text('No empty folders found!'))
+                          : Column(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 6),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF00897B),
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      onPressed: () async {
+                                        for (final d in _emptyDirs) {
+                                          try {
+                                            await d.delete();
+                                          } catch (_) {}
+                                        }
+                                        _runFullScan();
+                                      },
+                                      icon: const Icon(Icons.cleaning_services),
+                                      label: Text(
+                                          'Clean All ${_emptyDirs.length} Empty Folders'),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: ListView.separated(
+                                    itemCount: _emptyDirs.length,
+                                    separatorBuilder: (_, __) =>
+                                        const Divider(height: 1),
+                                    itemBuilder: (_, idx) => ListTile(
+                                      leading: const Icon(Icons.folder_outlined,
+                                          color: Color(0xFFFFCA28)),
+                                      title: Text(
+                                          _emptyDirs[idx].path.split('/').last),
+                                      subtitle: Text(_emptyDirs[idx].path,
+                                          style: const TextStyle(fontSize: 11.5)),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -463,7 +711,7 @@ class _StarredScreenState extends State<StarredScreen> {
 }
 
 // ==========================================
-// SAFE FOLDER VAULT (REAL PRIVATE STORAGE)
+// SAFE FOLDER VAULT (CUSTOM KEYPAD PIN UI)
 // ==========================================
 class SafeFolderScreen extends StatefulWidget {
   final bool resetMode;
@@ -474,7 +722,7 @@ class SafeFolderScreen extends StatefulWidget {
 }
 
 class _SafeFolderScreenState extends State<SafeFolderScreen> {
-  final TextEditingController _pinCtrl = TextEditingController();
+  String _enteredPin = '';
   bool _unlocked = false;
   String? _savedPin;
   List<FileSystemEntity> _vaultItems = [];
@@ -497,82 +745,125 @@ class _SafeFolderScreenState extends State<SafeFolderScreen> {
     setState(() => _vaultItems = dir.listSync());
   }
 
+  Future<void> _onDigitTap(String digit) async {
+    HapticFeedback.lightImpact();
+    if (_enteredPin.length >= 4) return;
+    setState(() => _enteredPin += digit);
+    if (_enteredPin.length == 4) {
+      await _verifyOrSetPin();
+    }
+  }
+
   Future<void> _verifyOrSetPin() async {
-    final pin = _pinCtrl.text.trim();
-    if (pin.length < 4) return;
+    final messenger = ScaffoldMessenger.of(context);
     final prefs = await SharedPreferences.getInstance();
     if (_savedPin == null) {
-      await prefs.setString('safe_pin', pin);
+      await prefs.setString('safe_pin', _enteredPin);
+      if (!mounted) return;
       setState(() {
-        _savedPin = pin;
+        _savedPin = _enteredPin;
         _unlocked = true;
+        _enteredPin = '';
       });
       _loadVaultItems();
-    } else if (_savedPin == pin) {
-      setState(() => _unlocked = true);
+    } else if (_savedPin == _enteredPin) {
+      if (!mounted) return;
+      setState(() {
+        _unlocked = true;
+        _enteredPin = '';
+      });
       _loadVaultItems();
     } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Incorrect PIN')));
-      }
+      HapticFeedback.heavyImpact();
+      if (!mounted) return;
+      setState(() => _enteredPin = '');
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Incorrect PIN — Try again')),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Safe Folder')),
+      appBar: AppBar(title: const Text('Safe Folder Vault')),
       body: !_unlocked
-          ? Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.lock_rounded,
-                      size: 64, color: Color(0xFF6B84F8)),
-                  const SizedBox(height: 16),
-                  Text(
-                    _savedPin == null
-                        ? 'Create a 4-Digit Safe Folder PIN'
-                        : 'Enter Your 4-Digit PIN',
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w600),
+          ? Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 74,
+                  height: 74,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF4F6EF7).withAlpha(28),
+                    shape: BoxShape.circle,
                   ),
-                  const SizedBox(height: 18),
-                  TextField(
-                    controller: _pinCtrl,
-                    keyboardType: TextInputType.number,
-                    maxLength: 4,
-                    obscureText: true,
-                    textAlign: TextAlign.center,
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
-                      hintText: '••••',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF4F6EF7),
-                        foregroundColor: Colors.white,
+                  child: const Icon(Icons.lock_rounded,
+                      size: 36, color: Color(0xFF4F6EF7)),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _savedPin == null
+                      ? 'Create a 4-Digit PIN'
+                      : 'Enter Your Safe PIN',
+                  style: const TextStyle(
+                      fontSize: 19, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 22),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(4, (idx) {
+                    final filled = idx < _enteredPin.length;
+                    return Container(
+                      width: 18,
+                      height: 18,
+                      margin: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: filled
+                            ? const Color(0xFF4F6EF7)
+                            : Colors.grey.withAlpha(65),
                       ),
-                      onPressed: _verifyOrSetPin,
-                      child: Text(_savedPin == null ? 'Save PIN' : 'Unlock'),
-                    ),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 36),
+                SizedBox(
+                  width: 270,
+                  child: GridView.count(
+                    crossAxisCount: 3,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 18,
+                    children: [
+                      for (var i = 1; i <= 9; i++)
+                        _PinKey(label: '$i', onTap: () => _onDigitTap('$i')),
+                      const SizedBox.shrink(),
+                      _PinKey(label: '0', onTap: () => _onDigitTap('0')),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(40),
+                        onTap: () {
+                          if (_enteredPin.isNotEmpty) {
+                            setState(() => _enteredPin = _enteredPin.substring(
+                                0, _enteredPin.length - 1));
+                          }
+                        },
+                        child: const Center(
+                          child: Icon(Icons.backspace_outlined, size: 24),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             )
           : _vaultItems.isEmpty
               ? const Center(
                   child: Padding(
                     padding: EdgeInsets.all(24),
                     child: Text(
-                      'Safe Folder is empty.\nOpen any folder -> tap 3-dots on a file -> "Move to Safe Folder".',
+                      'Safe Folder is empty.\nOpen any folder → tap 3-dots on a file → "Move to Safe Folder".',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Color(0xFF8C939D)),
                     ),
@@ -608,8 +899,32 @@ class _SafeFolderScreenState extends State<SafeFolderScreen> {
   }
 }
 
+class _PinKey extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+  const _PinKey({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Theme.of(context).cardColor,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Center(
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ==========================================
-// TRASH / RECYCLE BIN SCREEN
+// TRASH SCREEN
 // ==========================================
 class TrashScreen extends StatefulWidget {
   const TrashScreen({super.key});
@@ -692,7 +1007,7 @@ class _TrashScreenState extends State<TrashScreen> {
 }
 
 // ==========================================
-// SETTINGS SCREEN (Screenshot 1000773895)
+// SETTINGS SCREEN
 // ==========================================
 class SettingsScreen extends StatelessWidget {
   final StorageInfo storageInfo;
@@ -703,7 +1018,7 @@ class SettingsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
       ),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -801,7 +1116,7 @@ class SettingsScreen extends StatelessWidget {
             icon: Icons.send_outlined,
             title: 'Share',
             subtitle: 'Share with friends & family',
-            onTap: () => Share.share('Check out My File Manager App!'),
+            onTap: () => Share.share('Check out My File Manager Pro App!'),
           ),
           _SettingsTile(
             icon: Icons.thumb_up_outlined,

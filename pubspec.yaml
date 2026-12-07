@@ -1,7 +1,7 @@
 name: my_file_manager
-description: My File Manager - Manage Your Files the Best Way
+description: My File Manager Pro - Manage Your Files the Best Way
 publish_to: 'none'
-version: 2.0.0+2
+version: 5.0.0+5
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

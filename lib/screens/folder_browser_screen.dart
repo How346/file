@@ -1,20 +1,24 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/file_service.dart';
 import 'category_files_screen.dart';
+import 'text_editor_screen.dart';
 import 'tools_screens.dart';
 
 class FolderBrowserScreen extends StatefulWidget {
   final String title;
   final String initialPath;
+  final bool embedded;
 
   const FolderBrowserScreen({
     super.key,
     required this.title,
     required this.initialPath,
+    this.embedded = false,
   });
 
   @override
@@ -58,12 +62,18 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
           final bIsDir = b is Directory;
           if (aIsDir != bIsDir) return aIsDir ? -1 : 1;
           switch (_sortBy) {
-            case FileSortBy.date:
-              return b.statSync().modified.compareTo(a.statSync().modified);
-            case FileSortBy.size:
-              return b.statSync().size.compareTo(a.statSync().size);
-            case FileSortBy.name:
+            case FileSortBy.nameAsc:
               return a.path.toLowerCase().compareTo(b.path.toLowerCase());
+            case FileSortBy.nameDesc:
+              return b.path.toLowerCase().compareTo(a.path.toLowerCase());
+            case FileSortBy.dateNewest:
+              return b.statSync().modified.compareTo(a.statSync().modified);
+            case FileSortBy.dateOldest:
+              return a.statSync().modified.compareTo(b.statSync().modified);
+            case FileSortBy.sizeLargest:
+              return b.statSync().size.compareTo(a.statSync().size);
+            case FileSortBy.sizeSmallest:
+              return a.statSync().size.compareTo(b.statSync().size);
           }
         });
       } catch (_) {}
@@ -133,6 +143,45 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     }
   }
 
+  Future<void> _createNewTextFile() async {
+    final controller = TextEditingController(text: 'notes.txt');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Create New File'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            hintText: 'e.g. notes.txt or script.json',
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    if (name != null && name.isNotEmpty) {
+      final newFile = File('$_currentPath/$name');
+      if (!await newFile.exists()) {
+        await newFile.create(recursive: true);
+        _loadDirectory();
+        if (mounted && FileService.isTextEditable(newFile.path)) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => TextEditorScreen(file: newFile)),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _renameEntity(FileSystemEntity entity) async {
     final oldName = entity.path.split('/').last;
     final ctrl = TextEditingController(text: oldName);
@@ -164,9 +213,11 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
 
   Future<void> _pasteClipboard() async {
     if (_clipboardFiles.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
 
     double progress = 0;
     String speed = 'Starting...';
+    String bytesText = '';
     String currentName = '';
     late StateSetter dialogSetter;
 
@@ -184,13 +235,19 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
               children: [
                 Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 12),
-                LinearProgressIndicator(value: progress),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(value: progress, minHeight: 7),
+                ),
                 const SizedBox(height: 8),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('${(progress * 100).toStringAsFixed(0)}%'),
-                    Text(speed),
+                    Text('${(progress * 100).toStringAsFixed(0)}% • $bytesText',
+                        style: const TextStyle(fontSize: 12)),
+                    Text(speed,
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)),
                   ],
                 ),
               ],
@@ -207,11 +264,13 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       await FileService.safeCopyFile(
         source: src,
         destination: destFile,
-        onProgress: (p, s, _, __) {
+        onProgress: (p, s, copied, total) {
           if (mounted) {
             dialogSetter(() {
               progress = p;
               speed = s;
+              bytesText =
+                  '${FileService.formatBytes(copied)} / ${FileService.formatBytes(total)}';
             });
           }
         },
@@ -225,35 +284,60 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       Navigator.pop(context);
       setState(() => _clipboardFiles = []);
       _loadDirectory();
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         const SnackBar(content: Text('Safe Transfer Complete & Flushed!')),
       );
     }
   }
 
   Future<void> _compressSelected() async {
+    final messenger = ScaffoldMessenger.of(context);
     final files = _items
         .where((e) => e is File && _selectedPaths.contains(e.path))
         .cast<File>()
         .toList();
     if (files.isEmpty) return;
 
-    final outPath =
-        '$_currentPath/Archive_${DateTime.now().millisecondsSinceEpoch}.zip';
-    final zip = await FileService.compressFilesToZip(files, outPath);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(zip != null
-              ? 'ZIP Created: ${zip.path.split('/').last}'
-              : 'Compression failed'),
+    final nameCtrl = TextEditingController(
+        text: 'Archive_${DateTime.now().millisecondsSinceEpoch}');
+    final zipName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Create ZIP Archive'),
+        content: TextField(
+          controller: nameCtrl,
+          decoration: const InputDecoration(
+            suffixText: '.zip',
+            border: OutlineInputBorder(),
+          ),
         ),
-      );
-      _loadDirectory();
-    }
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
+            child: const Text('Compress'),
+          ),
+        ],
+      ),
+    );
+    if (zipName == null || zipName.isEmpty) return;
+
+    final outPath = '$_currentPath/$zipName.zip';
+    final zip = await FileService.compressFilesToZip(files, outPath);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(zip != null
+            ? 'ZIP Created: ${zip.path.split('/').last}'
+            : 'Compression failed'),
+      ),
+    );
+    _loadDirectory();
   }
 
   Future<void> _deleteSelected() async {
+    final messenger = ScaffoldMessenger.of(context);
     final entities =
         _items.where((e) => _selectedPaths.contains(e.path)).toList();
     for (final e in entities) {
@@ -264,12 +348,11 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
         } catch (_) {}
       }
     }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${entities.length} item(s) moved to Trash')),
-      );
-      _loadDirectory();
-    }
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(content: Text('${entities.length} item(s) moved to Trash')),
+    );
+    _loadDirectory();
   }
 
   void _showProperties(FileSystemEntity entity) {
@@ -277,17 +360,18 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Properties'),
+        title: const Text('File Properties'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Name: ${entity.path.split('/').last}'),
-            const SizedBox(height: 6),
-            Text('Path: ${entity.path}'),
-            const SizedBox(height: 6),
+            Text('Name: ${entity.path.split('/').last}',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            Text('Path: ${entity.path}', style: const TextStyle(fontSize: 12.5)),
+            const SizedBox(height: 8),
             Text('Size: ${FileService.formatBytes(stat.size)}'),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
                 'Modified: ${DateFormat('dd MMM yyyy, hh:mm a').format(stat.modified)}'),
           ],
@@ -320,19 +404,43 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
+          automaticallyImplyLeading: !widget.embedded,
           leading: _inSelectionMode
               ? IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => setState(() => _selectedPaths.clear()),
                 )
-              : null,
+              : (widget.embedded && _currentPath != widget.initialPath)
+                  ? IconButton(
+                      icon: const Icon(Icons.arrow_back_rounded),
+                      onPressed: () {
+                        setState(() =>
+                            _currentPath = Directory(_currentPath).parent.path);
+                        _loadDirectory();
+                      },
+                    )
+                  : null,
           title: Text(
             _inSelectionMode
                 ? '${_selectedPaths.length} selected'
                 : widget.title,
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
           ),
           actions: [
+            if (_inSelectionMode)
+              IconButton(
+                icon: const Icon(Icons.select_all_rounded),
+                tooltip: 'Select All',
+                onPressed: () {
+                  setState(() {
+                    if (_selectedPaths.length == _items.length) {
+                      _selectedPaths.clear();
+                    } else {
+                      _selectedPaths.addAll(_items.map((e) => e.path));
+                    }
+                  });
+                },
+              ),
             if (_clipboardFiles.isNotEmpty)
               TextButton.icon(
                 onPressed: _pasteClipboard,
@@ -356,22 +464,30 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
               PopupMenuButton<String>(
                 onSelected: (val) {
                   if (val == 'new_folder') _createNewFolder();
+                  if (val == 'new_file') _createNewTextFile();
                   if (val == 'sort_name') {
-                    _sortBy = FileSortBy.name;
+                    _sortBy = _sortBy == FileSortBy.nameAsc
+                        ? FileSortBy.nameDesc
+                        : FileSortBy.nameAsc;
                     _loadDirectory();
                   }
                   if (val == 'sort_date') {
-                    _sortBy = FileSortBy.date;
+                    _sortBy = _sortBy == FileSortBy.dateNewest
+                        ? FileSortBy.dateOldest
+                        : FileSortBy.dateNewest;
                     _loadDirectory();
                   }
                   if (val == 'sort_size') {
-                    _sortBy = FileSortBy.size;
+                    _sortBy = _sortBy == FileSortBy.sizeLargest
+                        ? FileSortBy.sizeSmallest
+                        : FileSortBy.sizeLargest;
                     _loadDirectory();
                   }
                   if (val == 'refresh') _loadDirectory();
                 },
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'new_folder', child: Text('New Folder')),
+                  PopupMenuItem(value: 'new_file', child: Text('New Text File')),
                   PopupMenuDivider(),
                   PopupMenuItem(value: 'sort_name', child: Text('Sort by Name')),
                   PopupMenuItem(value: 'sort_date', child: Text('Sort by Date')),
@@ -383,12 +499,52 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             ],
           ],
         ),
+        floatingActionButton: _inSelectionMode
+            ? null
+            : FloatingActionButton.small(
+                heroTag: 'fab_add_${widget.initialPath}',
+                backgroundColor: const Color(0xFF4F6EF7),
+                foregroundColor: Colors.white,
+                onPressed: () {
+                  showModalBottomSheet(
+                    context: context,
+                    shape: const RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.vertical(top: Radius.circular(20)),
+                    ),
+                    builder: (ctx) => SafeArea(
+                      child: Wrap(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.create_new_folder_rounded,
+                                color: Color(0xFFFFCA28)),
+                            title: const Text('New Folder'),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _createNewFolder();
+                            },
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.note_add_rounded,
+                                color: Color(0xFF4F6EF7)),
+                            title: const Text('New Text / Code File'),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _createNewTextFile();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                child: const Icon(Icons.add_rounded),
+              ),
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Interactive Breadcrumbs
             SizedBox(
-              height: 38,
+              height: 40,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -407,7 +563,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight:
-                              isLast ? FontWeight.w600 : FontWeight.w500,
+                              isLast ? FontWeight.w700 : FontWeight.w500,
                           color: isLast
                               ? const Color(0xFF4F6EF7)
                               : const Color(0xFF8C939D),
@@ -420,181 +576,188 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             ),
             const Divider(height: 1),
             Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _items.isEmpty
-                      ? const Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.folder_open_rounded,
-                                  size: 64, color: Color(0xFFD1D5DB)),
-                              SizedBox(height: 10),
-                              Text('Folder is empty',
-                                  style: TextStyle(color: Color(0xFF8C939D))),
-                            ],
-                          ),
-                        )
-                      : _gridView
-                          ? GridView.builder(
-                              padding: const EdgeInsets.all(14),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 3,
-                                crossAxisSpacing: 10,
-                                mainAxisSpacing: 12,
-                                childAspectRatio: 0.85,
-                              ),
-                              itemCount: _items.length,
-                              itemBuilder: (_, index) {
-                                final entity = _items[index];
-                                final isDir = entity is Directory;
-                                final name = entity.path.split('/').last;
-                                final selected =
-                                    _selectedPaths.contains(entity.path);
-                                return InkWell(
-                                  onTap: () => _handleTap(entity),
-                                  onLongPress: () => _toggleSelect(entity),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? const Color(0xFF4F6EF7)
-                                              .withOpacity(0.14)
-                                          : Theme.of(context).cardColor,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: selected
-                                          ? Border.all(
-                                              color: const Color(0xFF4F6EF7),
-                                              width: 1.5)
-                                          : null,
-                                    ),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          isDir
-                                              ? Icons.folder_rounded
-                                              : FileService.getIconForFile(
-                                                  entity.path),
-                                          size: 40,
-                                          color: isDir
-                                              ? const Color(0xFFFFCA28)
-                                              : FileService.getColorForFile(
-                                                  entity.path),
+              child: RefreshIndicator(
+                onRefresh: _loadDirectory,
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _items.isEmpty
+                        ? const Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.folder_open_rounded,
+                                    size: 64, color: Color(0xFFD1D5DB)),
+                                SizedBox(height: 10),
+                                Text('Folder is empty',
+                                    style: TextStyle(color: Color(0xFF8C939D))),
+                              ],
+                            ),
+                          )
+                        : _gridView
+                            ? GridView.builder(
+                                padding: const EdgeInsets.all(14),
+                                gridDelegate:
+                                    const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 3,
+                                  crossAxisSpacing: 10,
+                                  mainAxisSpacing: 12,
+                                  childAspectRatio: 0.84,
+                                ),
+                                itemCount: _items.length,
+                                itemBuilder: (_, index) {
+                                  final entity = _items[index];
+                                  final isDir = entity is Directory;
+                                  final name = entity.path.split('/').last;
+                                  final selected =
+                                      _selectedPaths.contains(entity.path);
+                                  return InkWell(
+                                    onTap: () => _handleTap(entity),
+                                    onLongPress: () => _toggleSelect(entity),
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(8),
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? const Color(0xFF4F6EF7)
+                                                .withAlpha(35)
+                                            : Theme.of(context).cardColor,
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: selected
+                                              ? const Color(0xFF4F6EF7)
+                                              : (isDark
+                                                  ? Colors.white.withAlpha(14)
+                                                  : Colors.black.withAlpha(10)),
+                                          width: selected ? 1.6 : 1,
                                         ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          name,
-                                          maxLines: 2,
-                                          textAlign: TextAlign.center,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            )
-                          : ListView.separated(
-                              itemCount: _items.length,
-                              separatorBuilder: (_, __) => Divider(
-                                height: 1,
-                                indent: 76,
-                                color: isDark
-                                    ? const Color(0xFF23272F)
-                                    : const Color(0xFFF0F1F4),
-                              ),
-                              itemBuilder: (context, index) {
-                                final entity = _items[index];
-                                final isDir = entity is Directory;
-                                final name = entity.path.split('/').last;
-                                final stat = entity.statSync();
-                                final dateStr = DateFormat('dd/MM/yyyy')
-                                    .format(stat.modified);
-                                final selected =
-                                    _selectedPaths.contains(entity.path);
-
-                                return ListTile(
-                                  selected: selected,
-                                  selectedTileColor: const Color(0xFF4F6EF7)
-                                      .withOpacity(0.08),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 5),
-                                  leading: Container(
-                                    width: 46,
-                                    height: 46,
-                                    decoration: BoxDecoration(
-                                      color: isDark
-                                          ? const Color(0xFF23272F)
-                                          : const Color(0xFFF4F5F7),
-                                      borderRadius: BorderRadius.circular(11),
-                                    ),
-                                    child: !isDir &&
-                                            FileService.isImageFile(entity.path)
-                                        ? ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(11),
-                                            child: Image.file(
-                                              entity as File,
-                                              fit: BoxFit.cover,
-                                              cacheWidth: 120,
-                                            ),
-                                          )
-                                        : Icon(
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
                                             isDir
                                                 ? Icons.folder_rounded
                                                 : FileService.getIconForFile(
                                                     entity.path),
+                                            size: 40,
                                             color: isDir
                                                 ? const Color(0xFFFFCA28)
                                                 : FileService.getColorForFile(
                                                     entity.path),
-                                            size: 29,
                                           ),
-                                  ),
-                                  title: Text(
-                                    name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  subtitle: Padding(
-                                    padding: const EdgeInsets.only(top: 3),
-                                    child: Text(
-                                      isDir
-                                          ? dateStr
-                                          : '$dateStr • ${FileService.formatBytes(stat.size)}',
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        color: Color(0xFF8C939D),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            name,
+                                            maxLines: 2,
+                                            textAlign: TextAlign.center,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ),
-                                  trailing: _inSelectionMode
-                                      ? Checkbox(
-                                          value: selected,
-                                          onChanged: (_) =>
-                                              _toggleSelect(entity),
-                                        )
-                                      : IconButton(
-                                          icon: const Icon(
-                                              Icons.more_vert_rounded,
-                                              color: Color(0xFF9CA3AF)),
-                                          onPressed: () =>
-                                              _showSingleItemMenu(entity),
+                                  );
+                                },
+                              )
+                            : ListView.separated(
+                                itemCount: _items.length,
+                                separatorBuilder: (_, __) => Divider(
+                                  height: 1,
+                                  indent: 76,
+                                  color: isDark
+                                      ? const Color(0xFF23272F)
+                                      : const Color(0xFFF0F1F4),
+                                ),
+                                itemBuilder: (context, index) {
+                                  final entity = _items[index];
+                                  final isDir = entity is Directory;
+                                  final name = entity.path.split('/').last;
+                                  final stat = entity.statSync();
+                                  final dateStr = DateFormat('dd/MM/yyyy')
+                                      .format(stat.modified);
+                                  final selected =
+                                      _selectedPaths.contains(entity.path);
+
+                                  return ListTile(
+                                    selected: selected,
+                                    selectedTileColor:
+                                        const Color(0xFF4F6EF7).withAlpha(22),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 16, vertical: 5),
+                                    leading: Container(
+                                      width: 46,
+                                      height: 46,
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? const Color(0xFF23272F)
+                                            : const Color(0xFFF4F5F7),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: !isDir &&
+                                              FileService.isImageFile(
+                                                  entity.path)
+                                          ? ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              child: Image.file(
+                                                entity as File,
+                                                fit: BoxFit.cover,
+                                                cacheWidth: 120,
+                                              ),
+                                            )
+                                          : Icon(
+                                              isDir
+                                                  ? Icons.folder_rounded
+                                                  : FileService.getIconForFile(
+                                                      entity.path),
+                                              color: isDir
+                                                  ? const Color(0xFFFFCA28)
+                                                  : FileService.getColorForFile(
+                                                      entity.path),
+                                              size: 29,
+                                            ),
+                                    ),
+                                    title: Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    subtitle: Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Text(
+                                        isDir
+                                            ? dateStr
+                                            : '$dateStr • ${FileService.formatBytes(stat.size)}',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: Color(0xFF8C939D),
                                         ),
-                                  onTap: () => _handleTap(entity),
-                                  onLongPress: () => _toggleSelect(entity),
-                                );
-                              },
-                            ),
+                                      ),
+                                    ),
+                                    trailing: _inSelectionMode
+                                        ? Checkbox(
+                                            value: selected,
+                                            onChanged: (_) =>
+                                                _toggleSelect(entity),
+                                          )
+                                        : IconButton(
+                                            icon: const Icon(
+                                                Icons.more_vert_rounded,
+                                                color: Color(0xFF9CA3AF)),
+                                            onPressed: () =>
+                                                _showSingleItemMenu(entity),
+                                          ),
+                                    onTap: () => _handleTap(entity),
+                                    onLongPress: () => _toggleSelect(entity),
+                                  );
+                                },
+                              ),
+              ),
             ),
           ],
         ),
@@ -605,7 +768,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                   decoration: BoxDecoration(
                     color: Theme.of(context).cardColor,
                     border: Border(
-                      top: BorderSide(color: Colors.grey.withOpacity(0.2)),
+                      top: BorderSide(color: Colors.grey.withAlpha(50)),
                     ),
                   ),
                   child: Row(
@@ -680,6 +843,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
   }
 
   void _toggleSelect(FileSystemEntity entity) {
+    HapticFeedback.selectionClick();
     setState(() {
       if (_selectedPaths.contains(entity.path)) {
         _selectedPaths.remove(entity.path);
@@ -713,6 +877,11 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             ),
           ),
         );
+      } else if (FileService.isTextEditable(entity.path)) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => TextEditorScreen(file: entity)),
+        );
       } else {
         OpenFilex.open(entity.path);
       }
@@ -722,6 +891,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
   void _showSingleItemMenu(FileSystemEntity entity) {
     final isFile = entity is File;
     final isZip = isFile && entity.path.toLowerCase().endsWith('.zip');
+    final messenger = ScaffoldMessenger.of(context);
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -762,14 +932,26 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                   Navigator.pop(ctx);
                   final ok =
                       await FileService.extractZipFile(entity, _currentPath);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                          content: Text(
-                              ok ? 'Extracted successfully!' : 'Extract failed')),
-                    );
-                    _loadDirectory();
-                  }
+                  if (!mounted) return;
+                  messenger.showSnackBar(
+                    SnackBar(
+                        content: Text(
+                            ok ? 'Extracted successfully!' : 'Extract failed')),
+                  );
+                  _loadDirectory();
+                },
+              ),
+            if (isFile && FileService.isTextEditable(entity.path))
+              ListTile(
+                leading: const Icon(Icons.code_rounded),
+                title: const Text('Open in Text / Code Editor'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => TextEditorScreen(file: entity)),
+                  );
                 },
               ),
             ListTile(
@@ -787,11 +969,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                 onTap: () async {
                   Navigator.pop(ctx);
                   await FileService.toggleStarred(entity.path);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Updated Starred list')),
-                    );
-                  }
+                  if (!mounted) return;
+                  messenger.showSnackBar(
+                    const SnackBar(content: Text('Updated Starred list')),
+                  );
                 },
               ),
             if (isFile)
@@ -801,15 +982,14 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                 onTap: () async {
                   Navigator.pop(ctx);
                   final ok = await FileService.moveToSafeFolder(entity);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                          content: Text(ok
-                              ? 'Moved to Safe Folder Vault'
-                              : 'Could not move to Safe Folder')),
-                    );
-                    _loadDirectory();
-                  }
+                  if (!mounted) return;
+                  messenger.showSnackBar(
+                    SnackBar(
+                        content: Text(ok
+                            ? 'Moved to Safe Folder Vault'
+                            : 'Could not move to Safe Folder')),
+                  );
+                  _loadDirectory();
                 },
               ),
             ListTile(
